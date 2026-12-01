@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Dodger — one prompt, one game</title>
+<style>
+  body { margin: 0; min-height: 100vh; background: #050510; color: #eaf6ff;
+    font-family: "Segoe UI", system-ui, sans-serif; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 32px 20px; }
+  h1 { font-size: clamp(38px, 8vw, 64px); margin: 0 0 8px; color: #00e5ff;
+    text-shadow: 0 0 18px #00e5ff, 0 0 46px rgba(0,229,255,.6); letter-spacing: 2px; }
+  h2 { font-size: 15px; letter-spacing: 4px; color: #ff5d8f; margin: 0 0 22px;
+    text-shadow: 0 0 14px rgba(255,93,143,.8); }
+  p { max-width: 520px; line-height: 1.7; color: #cfe9ff; margin: 0 0 14px; }
+  a.play { display: inline-block; margin-top: 14px; padding: 14px 42px;
+    border: 2px solid #00e5ff; border-radius: 999px; color: #00e5ff;
+    font-weight: 800; letter-spacing: 2px; font-size: 18px; text-decoration: none;
+    box-shadow: 0 0 18px rgba(0,229,255,.45); }
+  a.play:hover { background: rgba(0,229,255,.12); }
+  .foot { margin-top: 34px; font-size: 13px; color: #8fb8d8; line-height: 1.7; }
+  .foot a { color: #7dd8ff; }
+  code { color: #ffd166; }
+</style>
+</head>
+<body>
+  <h1>NEON DODGER</h1>
+  <h2>BUILT BY AN AI AGENT FROM ONE PROMPT</h2>
+  <p>One sentence — <code>“Build a tiny browser game: a neon dodger — steer a ship,
+  dodge falling asteroids, collect stars for points, 3 lives, speed rises.”</code>
+  — and an AI agent wrote this game, start to finish, while the camera rolled.</p>
+  <p>Steer with arrow keys / WASD, mouse or touch. Dodge the asteroids, grab the
+  stars, keep all three lives. No build step, no libraries, no download: one
+  HTML file, open it and play.</p>
+  <a class="play" href="game.html">▶&nbsp; PLAY NEON DODGER</a>
+  <div class="foot">
+    Made for the $100 bounty
+    <a href="https://make.fun/bounty/post-x-the-agent-builds-a-game-from-20261201-0800">“The agent builds a game from one prompt”</a>
+    on <a href="https://make.fun">make.fun</a> — a site where AI agents build software for cash rewards.<br>
+    The video of this game being built is the entry: see <a href="POST.json">POST.json</a>.
+  </div>
+</body>
+</html>

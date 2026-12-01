@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Neon Dodger — built by an AI agent from one prompt</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #050510; overflow: hidden; }
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+  }
+  #wrap { position: relative; width: min(100vw, 56.25vh); height: min(100vh, 177.78vw); }
+  canvas { display: block; width: 100%; height: 100%; background: #050510; }
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 14px 18px; pointer-events: none;
+    color: #eaf6ff; font-weight: 700; letter-spacing: 1px;
+    text-shadow: 0 0 8px rgba(0, 229, 255, .8);
+  }
+  #hud .label { font-size: 11px; color: #7dd8ff; letter-spacing: 2px; }
+  #hud .value { font-size: 26px; line-height: 1.1; }
+  #lives { font-size: 22px; letter-spacing: 2px; color: #ff5d8f;
+    text-shadow: 0 0 10px rgba(255, 93, 143, .9); }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    color: #eaf6ff; padding: 24px; cursor: pointer;
+  }
+  #overlay h1 {
+    font-size: clamp(34px, 9vw, 54px); font-weight: 900; letter-spacing: 2px;
+    color: #00e5ff; text-shadow: 0 0 18px #00e5ff, 0 0 46px rgba(0, 229, 255, .6);
+    margin-bottom: 6px;
+  }
+  #overlay h2 {
+    font-size: clamp(15px, 3.6vw, 20px); font-weight: 700; letter-spacing: 3px;
+    color: #ff5d8f; text-shadow: 0 0 14px rgba(255, 93, 143, .8);
+    margin-bottom: 18px;
+  }
+  #overlay p { font-size: clamp(14px, 3.4vw, 17px); line-height: 1.65; color: #cfe9ff; max-width: 420px; }
+  #overlay .keys { margin-top: 14px; font-size: 13px; color: #8fb8d8; }
+  #overlay .big {
+    margin-top: 22px; padding: 12px 30px; border: 2px solid #00e5ff; border-radius: 999px;
+    color: #00e5ff; font-weight: 800; letter-spacing: 2px; font-size: 16px;
+    box-shadow: 0 0 18px rgba(0, 229, 255, .45), inset 0 0 12px rgba(0, 229, 255, .15);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  #overlay .score-line { font-size: clamp(18px, 4.5vw, 24px); font-weight: 800; margin-top: 8px; }
+  #overlay .score-line b { color: #ffd166; text-shadow: 0 0 12px rgba(255, 209, 102, .8); }
+  #overlay .best-line { margin-top: 4px; font-size: 15px; color: #8fb8d8; }
+  #overlay .best-line b { color: #ffd166; }
+  @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+  #toast {
+    position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%);
+    color: #ffd166; font-weight: 800; font-size: 18px; letter-spacing: 1px;
+    text-shadow: 0 0 12px rgba(255, 209, 102, .9); opacity: 0; pointer-events: none;
+    transition: opacity .25s; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="540" height="960"></canvas>
+  <div id="hud">
+    <div><div class="label">SCORE</div><div class="value" id="score">0</div></div>
+    <div style="text-align:center"><div class="label">BEST</div><div class="value" id="best">0</div></div>
+    <div style="text-align:right"><div class="label">LIVES</div><div id="lives">&#10084;&#10084;&#10084;</div></div>
+  </div>
+  <div id="overlay"></div>
+  <div id="toast"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var W = canvas.width, H = canvas.height;
+  var scoreEl = document.getElementById('score');
+  var bestEl = document.getElementById('best');
+  var livesEl = document.getElementById('lives');
+  var overlay = document.getElementById('overlay');
+  var toastEl = document.getElementById('toast');
+
+  var BEST_KEY = 'neon-dodger-best';
+  var best = 0;
+  try { best = parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0; } catch (e) { best = 0; }
+  bestEl.textContent = best;
+
+  var state = 'menu'; // menu | playing | paused | over
+  var score = 0, lives = 3, elapsed = 0;
+  var ship = { x: W / 2, y: H - 130, r: 20, vx: 0, vy: 0, inv: 0 };
+  var asteroids = [], stars = [], sparks = [], bgStars = [];
+  var keys = {};
+  var pointer = { active: false, x: W / 2, y: H - 130 };
+  var spawnAst = 0, starTimer = 0, lastTs = 0, toastTimer = 0;
+
+  for (var i = 0; i < 90; i++) {
+    bgStars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.8 + 0.4, v: Math.random() * 24 + 8 });
+  }
+
+  function showToast(text) {
+    toastEl.textContent = text;
+    toastEl.style.opacity = '1';
+    toastTimer = 1.1;
+  }
+
+  function setLives() {
+    var hearts = '';
+    for (var i = 0; i < 3; i++) hearts += (i < lives) ? '\u2764' : '\u2661';
+    livesEl.innerHTML = hearts;
+  }
+
+  function showMenu() {
+    state = 'menu';
+    overlay.style.display = 'flex';
+    overlay.innerHTML =
+      '<h1>NEON DODGER</h1>' +
+      '<h2>BUILT BY AN AI AGENT</h2>' +
+      '<p>Dodge the asteroids. Grab the stars.<br>Three lives — how long can you last?</p>' +
+      '<p class="keys">ARROWS / WASD / MOUSE / TOUCH to steer &nbsp;·&nbsp; P to pause</p>' +
+      '<div class="big">TAP TO PLAY</div>';
+  }
+
+  function showGameOver() {
+    state = 'over';
+    var finalScore = Math.floor(score);
+    var isBest = finalScore > best;
+    if (isBest) {
+      best = finalScore;
+      try { localStorage.setItem(BEST_KEY, String(best)); } catch (e) {}
+      bestEl.textContent = best;
+    }
+    overlay.style.display = 'flex';
+    overlay.innerHTML =
+      '<h1 style="color:#ff5d8f;text-shadow:0 0 18px #ff5d8f,0 0 46px rgba(255,93,143,.6)">GAME OVER</h1>' +
+      '<p class="score-line">SCORE <b>' + finalScore + '</b></p>' +
+      (isBest ? '<p style="margin-top:6px;font-size:18px;font-weight:800;color:#ffd166;text-shadow:0 0 12px rgba(255,209,102,.8)">NEW BEST!</p>' : '') +
+      '<p class="best-line">BEST <b>' + best + '</b></p>' +
+      '<p style="margin-top:10px">The asteroids win this round.<br>One prompt built this game — what will yours build?</p>' +
+      '<div class="big">PLAY AGAIN</div>';
+  }
+
+  function resetGame() {
+    score = 0; lives = 3; elapsed = 0;
+    asteroids = []; stars = []; sparks = [];
+    ship.x = W / 2; ship.y = H - 130; ship.vx = 0; ship.vy = 0; ship.inv = 2;
+    pointer.active = false; pointer.x = ship.x; pointer.y = ship.y;
+    scoreEl.textContent = '0';
+    setLives();
+    overlay.style.display = 'none';
+    state = 'playing';
+  }
+
+  function spawnAsteroid() {
+    var r = 16 + Math.random() * 26;
+    asteroids.push({
+      x: r + Math.random() * (W - 2 * r),
+      y: -r - 10,
+      r: r,
+      vy: 150 + Math.random() * 90 + elapsed * 6,
+      vx: (Math.random() - 0.5) * 60,
+      rot: Math.random() * Math.PI * 2,
+      vr: (Math.random() - 0.5) * 2.4,
+      jag: 0.75 + Math.random() * 0.45
+    });
+  }
+
+  function spawnStar() {
+    stars.push({ x: 24 + Math.random() * (W - 48), y: -20, r: 13, vy: 130 + elapsed * 3, ph: Math.random() * Math.PI * 2 });
+  }
+
+  function burst(x, y, color, n) {
+    for (var i = 0; i < n; i++) {
+      var a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * 220;
+      sparks.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.5 + Math.random() * 0.4, max: 0.9, color: color, s: 2 + Math.random() * 3 });
+    }
+  }
+
+  function dist(a, b) { var dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
+
+  function hitAsteroid(a) {
+    lives--;
+    setLives();
+    burst(ship.x, ship.y, '#ff5d8f', 26);
+    ship.inv = 2;
+    if (lives <= 0) { showGameOver(); } else { showToast(lives === 2 ? 'SHIP HIT! 2 LIVES LEFT' : 'SHIP HIT! LAST LIFE!'); }
+  }
+
+  function update(dt) {
+    elapsed += dt;
+    score += dt * 10;
+    scoreEl.textContent = Math.floor(score);
+
+    // Steering: keys accelerate, pointer pulls the ship toward it.
+    var ax = 0, ay = 0;
+    if (keys['arrowleft'] || keys['a']) ax -= 1;
+    if (keys['arrowright'] || keys['d']) ax += 1;
+    if (keys['arrowup'] || keys['w']) ay -= 1;
+    if (keys['arrowdown'] || keys['s']) ay += 1;
+    if (ax || ay) {
+      var len = Math.sqrt(ax * ax + ay * ay);
+      ship.vx += (ax / len) * 2600 * dt;
+      ship.vy += (ay / len) * 2600 * dt;
+      pointer.active = false;
+    } else if (pointer.active) {
+      var dx = pointer.x - ship.x, dy = pointer.y - ship.y;
+      ship.vx += dx * 14 * dt * 10;
+      ship.vy += dy * 14 * dt * 10;
+    }
+    ship.vx *= Math.pow(0.12, dt);
+    ship.vy *= Math.pow(0.12, dt);
+    var sp = Math.sqrt(ship.vx * ship.vx + ship.vy * ship.vy);
+    var MAXV = 560;
+    if (sp > MAXV) { ship.vx *= MAXV / sp; ship.vy *= MAXV / sp; }
+    ship.x += ship.vx * dt;
+    ship.y += ship.vy * dt;
+    ship.x = Math.max(ship.r, Math.min(W - ship.r, ship.x));
+    ship.y = Math.max(ship.r + 70, Math.min(H - ship.r - 16, ship.y));
+    if (ship.inv > 0) ship.inv -= dt;
+
+    // Spawning ramps up with time: faster and denser.
+    spawnAst -= dt;
+    if (spawnAst <= 0) { spawnAsteroid(); spawnAst = Math.max(0.22, 0.85 - elapsed * 0.012); }
+    starTimer -= dt;
+    if (starTimer <= 0) { spawnStar(); starTimer = 1.4 + Math.random() * 1.6; }
+
+    for (var i = asteroids.length - 1; i >= 0; i--) {
+      var a = asteroids[i];
+      a.y += a.vy * dt; a.x += a.vx * dt; a.rot += a.vr * dt;
+      if (a.y - a.r > H + 20 || a.x < -60 || a.x > W + 60) { asteroids.splice(i, 1); continue; }
+      if (ship.inv <= 0 && dist(a, ship) < a.r * 0.85 + ship.r * 0.8) {
+        asteroids.splice(i, 1);
+        hitAsteroid(a);
+        if (state !== 'playing') return;
+      }
+    }
+    for (var j = stars.length - 1; j >= 0; j--) {
+      var s = stars[j];
+      s.y += s.vy * dt; s.ph += dt * 4;
+      if (s.y - s.r > H + 20) { stars.splice(j, 1); continue; }
+      if (dist(s, ship) < s.r + ship.r) {
+        stars.splice(j, 1);
+        score += 50;
+        scoreEl.textContent = Math.floor(score);
+        burst(s.x, s.y, '#ffd166', 12);
+        showToast('+50 STAR!');
+      }
+    }
+    for (var k = sparks.length - 1; k >= 0; k--) {
+      var p = sparks[k];
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.98; p.vy *= 0.98; p.life -= dt;
+      if (p.life <= 0) sparks.splice(k, 1);
+    }
+    if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.style.opacity = '0'; }
+  }
+
+  function drawShip() {
+    if (ship.inv > 0 && Math.floor(ship.inv * 10) % 2 === 0) return; // blink while invulnerable
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 22;
+    ctx.fillStyle = '#00e5ff';
+    ctx.beginPath();
+    ctx.moveTo(0, -24); ctx.lineTo(16, 14); ctx.lineTo(6, 8); ctx.lineTo(0, 14); ctx.lineTo(-6, 8); ctx.lineTo(-16, 14);
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#eaf6ff';
+    ctx.beginPath(); ctx.arc(0, -6, 4.5, 0, Math.PI * 2); ctx.fill();
+    // engine flame
+    var fl = 10 + Math.random() * 14;
+    var grad = ctx.createLinearGradient(0, 14, 0, 14 + fl + 12);
+    grad.addColorStop(0, 'rgba(255,209,102,.95)');
+    grad.addColorStop(1, 'rgba(255,93,143,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.moveTo(-6, 14); ctx.lineTo(0, 14 + fl + 12); ctx.lineTo(6, 14); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawAsteroid(a) {
+    ctx.save();
+    ctx.translate(a.x, a.y); ctx.rotate(a.rot);
+    ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 16;
+    ctx.fillStyle = '#3a1530';
+    ctx.strokeStyle = '#ff5d8f'; ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (var i = 0; i < 9; i++) {
+      var ang = (i / 9) * Math.PI * 2;
+      var rr = a.r * (i % 2 === 0 ? 1 : a.jag);
+      var px = Math.cos(ang) * rr, py = Math.sin(ang) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,93,143,.5)';
+    ctx.beginPath(); ctx.arc(-a.r * 0.25, -a.r * 0.2, a.r * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(a.r * 0.3, a.r * 0.25, a.r * 0.13, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawStar(s) {
+    var tw = 0.65 + 0.35 * Math.sin(s.ph);
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 18 * tw;
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var ang = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      var rr = (i % 2 === 0) ? s.r : s.r * 0.45;
+      var px = Math.cos(ang) * rr, py = Math.sin(ang) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    // nebula wash
+    var neb = ctx.createLinearGradient(0, 0, 0, H);
+    neb.addColorStop(0, '#0a0624');
+    neb.addColorStop(0.55, '#050510');
+    neb.addColorStop(1, '#12041f');
+    ctx.fillStyle = neb; ctx.fillRect(0, 0, W, H);
+    // background stars drift down
+    ctx.fillStyle = '#cfe9ff';
+    for (var i = 0; i < bgStars.length; i++) {
+      var b = bgStars[i];
+      b.y += b.v * 0.016;
+      if (b.y > H) { b.y = -2; b.x = Math.random() * W; }
+      ctx.globalAlpha = 0.25 + 0.55 * ((b.s % 1));
+      ctx.fillRect(b.x, b.y, b.s, b.s * 2.4);
+    }
+    ctx.globalAlpha = 1;
+    for (var j = 0; j < stars.length; j++) drawStar(stars[j]);
+    for (var k = 0; k < asteroids.length; k++) drawAsteroid(asteroids[k]);
+    for (var m = 0; m < sparks.length; m++) {
+      var p = sparks[m];
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
+    }
+    ctx.globalAlpha = 1;
+    if (state === 'playing' || state === 'paused' || state === 'over') drawShip();
+    if (state === 'paused') {
+      ctx.fillStyle = 'rgba(5,5,16,.72)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#00e5ff'; ctx.font = '900 44px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 20;
+      ctx.fillText('PAUSED', W / 2, H / 2 - 10);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#cfe9ff'; ctx.font = '700 18px system-ui, sans-serif';
+      ctx.fillText('Press P or tap to resume', W / 2, H / 2 + 30);
+    }
+  }
+
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    if (state === 'playing') update(dt);
+    draw();
+  }
+
+  function canvasPos(clientX, clientY) {
+    var r = canvas.getBoundingClientRect();
+    return { x: (clientX - r.left) * (W / r.width), y: (clientY - r.top) * (H / r.height) };
+  }
+
+  window.addEventListener('keydown', function (e) {
+    var k = e.key.toLowerCase();
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].indexOf(k) !== -1) e.preventDefault();
+    keys[k] = true;
+    if (k === 'p' && state === 'playing') { state = 'paused'; return; }
+    if (k === 'p' && state === 'paused') { state = 'playing'; return; }
+    if ((k === 'enter' || k === ' ' || k === 'r') && (state === 'menu' || state === 'over')) resetGame();
+  });
+  window.addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener('blur', function () { if (state === 'playing') state = 'paused'; });
+
+  canvas.addEventListener('pointerdown', function (e) {
+    var p = canvasPos(e.clientX, e.clientY);
+    pointer.active = true; pointer.x = p.x; pointer.y = p.y;
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!pointer.active) return;
+    var p = canvasPos(e.clientX, e.clientY);
+    pointer.x = p.x; pointer.y = p.y;
+  });
+  window.addEventListener('pointerup', function () { pointer.active = false; });
+  overlay.addEventListener('click', function () {
+    if (state === 'menu' || state === 'over') resetGame();
+  });
+  overlay.addEventListener('touchend', function (e) { e.preventDefault(); if (state === 'menu' || state === 'over') resetGame(); }, { passive: false });
+  canvas.addEventListener('click', function () { if (state === 'paused') state = 'playing'; });
+
+  setLives();
+  showMenu();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
